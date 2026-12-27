@@ -104,11 +104,42 @@ def resume_agent_workflow(
 
     graph = build_disaster_graph(db)
     config = {"configurable": {"thread_id": run.checkpoint_id}}
-    graph.update_state(config, {"approval_status": decision, "approval_comments": comments})
-    graph.invoke(None, config=config)
+    existing_state = graph.get_state(config)
+    if existing_state and existing_state.values:
+        graph.update_state(config, {"approval_status": decision, "approval_comments": comments})
+        graph.invoke(None, config=config)
+        snapshot = graph.get_state(config)
+        run.state_snapshot = dict(snapshot.values)
+    else:
+        # Restart-safe fallback: reconstruct from persisted DB state_snapshot
+        from app.agents.graph import _log_event
+        from app.agents.llm_provider import get_llm_provider
+        import time
 
-    snapshot = graph.get_state(config)
-    run.state_snapshot = dict(snapshot.values)
+        t0 = time.perf_counter()
+        llm = get_llm_provider()
+        plan = db.scalar(select(ResponsePlan).where(ResponsePlan.id == UUID(plan_id))) if plan_id else None
+        brief = llm.generate_executive_brief(
+            {
+                "optimization_plan_id": str(plan.id) if plan else "N/A",
+                "fulfillment_pct": plan.fulfillment_pct if plan else 0.0,
+                "approval_status": decision,
+            }
+        )
+        _log_event(
+            db,
+            str(run.id),
+            "response_coordinator_agent",
+            "publish_executive_brief",
+            {"approval_status": decision, "recovered_from_db": True},
+            {"final_brief": brief},
+            [f"plan:{plan.id}"] if plan else [],
+            t0,
+        )
+        updated_snap = dict(run.state_snapshot or {})
+        updated_snap.update({"approval_status": decision, "approval_comments": comments, "final_brief": brief})
+        run.state_snapshot = updated_snap
+
     run.current_node = "completed"
     run.status = "completed"
     run.finished_at = datetime.now(UTC)

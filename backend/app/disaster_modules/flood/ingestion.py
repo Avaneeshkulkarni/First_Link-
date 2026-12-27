@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from uuid import UUID
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -319,3 +320,62 @@ def seed_maharashtra_flood_context(db: Session, actor: User) -> SeedMaharashtraR
         roads_created=roads_created,
         observations_created=obs_created,
     )
+
+
+def ingest_live_open_meteo_rainfall(
+    db: Session, incident_id: UUID, lat: float = 16.705, lon: float = 74.2433
+) -> HazardObservation:
+    """Ingest live precipitation forecast/observation from Open-Meteo (no API key required)."""
+    url = "https://api.open-meteo.com/v1/forecast"
+    resp = httpx.get(
+        url,
+        params={
+            "latitude": lat,
+            "longitude": lon,
+            "current": "precipitation,rain",
+            "hourly": "precipitation",
+            "forecast_days": 1,
+        },
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    current = data.get("current", {})
+    rain_mm = float(current.get("precipitation", 0.0))
+
+    src = db.scalar(select(DataSource).where(DataSource.name == "Open-Meteo"))
+    if not src:
+        src = DataSource(
+            name="Open-Meteo",
+            dataset="Live Precipitation & Weather API",
+            url="https://api.open-meteo.com/v1/forecast",
+            update_frequency="hourly",
+            geographic_coverage="Global",
+            license="CC-BY-4.0",
+            auth_required=False,
+        )
+        db.add(src)
+        db.flush()
+
+    now = datetime.now(UTC)
+    src.last_synced_at = now
+    src.freshness_status = "fresh"
+
+    obs = HazardObservation(
+        incident_id=incident_id,
+        disaster_type="flood",
+        source_id=src.id,
+        data_origin="observed",
+        observation_layer="observed",
+        metric_name="precipitation_mm",
+        metric_value=rain_mm,
+        unit="mm/h",
+        confidence=0.9,
+        observed_at=now,
+        geom_geojson={"type": "Point", "coordinates": [lon, lat]},
+        raw_payload=data,
+    )
+    db.add(obs)
+    db.commit()
+    db.refresh(obs)
+    return obs

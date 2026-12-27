@@ -51,6 +51,16 @@ export default function FieldReportsPage() {
     }
   };
 
+  const handleVerify = async (reportId, status) => {
+    setError(null);
+    try {
+      await incidentsApi.verifyFieldReport(reportId, status);
+      loadReports(selectedIncidentId);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
@@ -140,6 +150,24 @@ export default function FieldReportsPage() {
                 {r.report_type} • Urgency: {r.urgency} • Status: {r.verification_status}
               </div>
             </div>
+            {r.verification_status === "pending" && (
+              <div className="flex gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleVerify(r.id, "verified")}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                >
+                  Verify
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleVerify(r.id, "rejected")}
+                  className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+                >
+                  Reject
+                </button>
+              </div>
+            )}
           </div>
         ))}
         {reports.length === 0 && (

@@ -7,6 +7,7 @@ from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
 from app.core.exceptions import AppError
 from app.disaster_modules.flood.ingestion import (
+    ingest_live_open_meteo_rainfall,
     seed_maharashtra_flood_context,
     sync_data_source_registry,
 )
@@ -147,6 +148,26 @@ def create_observation(
     db.add(obs)
     db.commit()
     db.refresh(obs)
+    return HazardObservationResponse.model_validate(obs)
+
+
+@router.post("/incidents/{incident_id}/ingest-rainfall", response_model=HazardObservationResponse, status_code=201)
+def ingest_rainfall_observation(
+    incident_id: UUID,
+    lat: float = Query(default=16.705, ge=-90, le=90),
+    lon: float = Query(default=74.2433, ge=-180, le=180),
+    current_user: User = Depends(require_roles("admin", "commander", "analyst")),
+    db: Session = Depends(get_db),
+) -> HazardObservationResponse:
+    _ensure_org_incident(db, current_user.organization_id, incident_id)
+    try:
+        obs = ingest_live_open_meteo_rainfall(db, incident_id, lat=lat, lon=lon)
+    except Exception as exc:
+        raise AppError(
+            code="EXTERNAL_SOURCE_UNAVAILABLE",
+            message=f"Live Open-Meteo ingestion failed: {exc}",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+        ) from exc
     return HazardObservationResponse.model_validate(obs)
 
 

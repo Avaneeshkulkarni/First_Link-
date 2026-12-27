@@ -127,6 +127,10 @@ def _solve_plan_in_memory(
         w.id: sum(v.capacity_kg for v in wh_vehicles.get(w.id, [])) or (1e9 if not vehicles else 0.0)
         for w in warehouses
     }
+    wh_cap_m3 = {
+        w.id: sum(v.capacity_m3 for v in wh_vehicles.get(w.id, [])) or (1e9 if not vehicles else 0.0)
+        for w in warehouses
+    }
 
     routes: dict[tuple[UUID, UUID], tuple[bool, float, float, list[str]]] = {}
     for w in warehouses:
@@ -162,7 +166,7 @@ def _solve_plan_in_memory(
                 if vars_wc:
                     solver.Add(sum(vars_wc) <= float(stock.get((w.id, c_id), 0)))
 
-        # Fleet weight capacity constraints
+        # Fleet weight & volume capacity constraints
         if vehicles:
             for w in warehouses:
                 weight_terms = [
@@ -172,6 +176,14 @@ def _solve_plan_in_memory(
                 ]
                 if weight_terms:
                     solver.Add(sum(weight_terms) <= wh_cap_kg[w.id])
+
+                vol_terms = [
+                    x[(w.id, f.area_id, f.commodity_id)] * comm_by_id[f.commodity_id].volume_m3_per_unit
+                    for f in forecasts
+                    if (w.id, f.area_id, f.commodity_id) in x
+                ]
+                if vol_terms:
+                    solver.Add(sum(vol_terms) <= wh_cap_m3[w.id])
 
         # Objective: heavily penalize unmet critical demand, minimize distance-weighted cost
         obj = solver.Objective()
@@ -203,6 +215,7 @@ def _solve_plan_in_memory(
         )
         rem_stock = dict(stock)
         rem_cap = dict(wh_cap_kg)
+        rem_vol = dict(wh_cap_m3)
         for f in ordered:
             need = f.quantity_required
             candidate_whs = sorted(
@@ -217,12 +230,15 @@ def _solve_plan_in_memory(
                     continue
                 avail = rem_stock.get((w.id, f.commodity_id), 0)
                 wt = comm_by_id[f.commodity_id].weight_kg_per_unit
+                vol = comm_by_id[f.commodity_id].volume_m3_per_unit
                 max_by_wt = int(rem_cap[w.id] // max(wt, 0.01)) if vehicles else avail
-                take = min(need, avail, max_by_wt)
+                max_by_vol = int(rem_vol[w.id] // max(vol, 0.001)) if vehicles else avail
+                take = min(need, avail, max_by_wt, max_by_vol)
                 if take > 0:
                     rem_stock[(w.id, f.commodity_id)] -= take
                     if vehicles:
                         rem_cap[w.id] -= take * wt
+                        rem_vol[w.id] -= take * vol
                     need -= take
                     total_allocated += take
                     allocs.append({"warehouse_id": w.id, "area_id": f.area_id, "commodity_id": f.commodity_id, "quantity": take})
@@ -239,11 +255,16 @@ def _solve_plan_in_memory(
     deliveries = []
     total_dist = 0.0
     max_eta = 0.0
+    veh_idx: dict[UUID, int] = defaultdict(int)
     for (w_id, a_id), cargo in deliveries_by_pair.items():
         _, dist_km, eta_min, path = routes[(w_id, a_id)]
         total_dist += dist_km
         max_eta = max(max_eta, eta_min)
-        v_id = wh_vehicles[w_id][0].id if wh_vehicles.get(w_id) else None
+        pool = wh_vehicles.get(w_id, [])
+        v_id = None
+        if pool:
+            v_id = pool[veh_idx[w_id] % len(pool)].id
+            veh_idx[w_id] += 1
         deliveries.append(
             {
                 "vehicle_id": v_id,

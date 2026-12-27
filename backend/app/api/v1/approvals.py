@@ -9,9 +9,11 @@ from app.core.database import get_db
 from app.core.exceptions import AppError
 from app.models.auth import User
 from app.models.incident import Incident
-from app.models.operations import Approval, ResponsePlan
+from app.models.operations import Allocation, Approval, ResponsePlan
+from app.schemas.logistics import InventoryTransactionCreateRequest
 from app.schemas.optimization import ApprovalDecisionRequest, ApprovalResponse
 from app.services.auth_service import record_audit_log
+from app.services.inventory_service import apply_inventory_transaction
 
 router = APIRouter(prefix="/approvals", tags=["Human-in-the-Loop Approvals"])
 
@@ -91,6 +93,24 @@ def _decide(
     approval.comments = comments
     approval.decided_at = datetime.now(UTC)
     plan.status = "approved" if decision == "approved" else "rejected"
+
+    if decision == "approved":
+        allocs = db.scalars(select(Allocation).where(Allocation.response_plan_id == plan.id)).all()
+        for alloc in allocs:
+            if alloc.quantity_allocated > 0:
+                apply_inventory_transaction(
+                    db,
+                    actor,
+                    InventoryTransactionCreateRequest(
+                        warehouse_id=alloc.warehouse_id,
+                        commodity_id=alloc.commodity_id,
+                        tx_type="reserve",
+                        quantity=alloc.quantity_allocated,
+                        reference_type="response_plan",
+                        reference_id=str(plan.id),
+                        notes=f"Auto-reserved on plan approval ({plan.plan_name})",
+                    ),
+                )
 
     record_audit_log(
         db=db,

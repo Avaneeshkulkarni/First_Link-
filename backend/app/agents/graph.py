@@ -213,8 +213,9 @@ def build_disaster_graph(db: Session):
         )
         db.commit()
 
+        passed = bool(plan.is_feasible)
         out = {
-            "verification_passed": True,
+            "verification_passed": passed,
             "issues_flagged": issues,
             "submitted_for_approval": True,
         }
@@ -229,7 +230,7 @@ def build_disaster_graph(db: Session):
             t0,
         )
         return {
-            "verification_passed": True,
+            "verification_passed": passed,
             "verification_issues": issues,
             "approval_status": "pending",
         }
