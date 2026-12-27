@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, JSON, String, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -20,10 +20,15 @@ class DataSource(Base, TimestampMixin):
     auth_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     freshness_status: Mapped[str] = mapped_column(String(32), nullable=False, default="stale")
+    refresh_interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    connector_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class HazardObservation(Base, TimestampMixin):
     __tablename__ = "hazard_observations"
+    __table_args__ = (UniqueConstraint("incident_id", "dedupe_key", name="uq_obs_incident_dedupe"),)
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
     incident_id: Mapped[uuid.UUID] = mapped_column(
@@ -42,6 +47,11 @@ class HazardObservation(Base, TimestampMixin):
     observed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
     )
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )
+    geographic_coverage: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    dedupe_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     geom_geojson: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     raw_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
@@ -99,3 +109,24 @@ class DemandForecast(Base, TimestampMixin):
 
     area = relationship("Area")
     commodity = relationship("Commodity")
+
+
+class Alert(Base, TimestampMixin):
+    __tablename__ = "alerts"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="warning")
+    alert_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    metric_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    threshold_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )

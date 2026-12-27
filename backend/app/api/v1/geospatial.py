@@ -11,12 +11,14 @@ from app.disaster_modules.flood.ingestion import (
     seed_maharashtra_flood_context,
     sync_data_source_registry,
 )
+from app.ingestion.pipeline import ingest_incident_sources
 from app.models.auth import User
 from app.models.geography import Area
 from app.models.incident import Incident
-from app.models.intelligence import DataSource, HazardObservation
+from app.models.intelligence import Alert, DataSource, HazardObservation
 from app.schemas.disaster import AreaCreateRequest, AreaResponse
 from app.schemas.gis import (
+    AlertResponse,
     DataSourceResponse,
     HazardObservationCreateRequest,
     HazardObservationResponse,
@@ -169,6 +171,47 @@ def ingest_rainfall_observation(
             status_code=status.HTTP_502_BAD_GATEWAY,
         ) from exc
     return HazardObservationResponse.model_validate(obs)
+
+
+@router.post("/incidents/{incident_id}/ingest")
+def trigger_incident_ingestion(
+    incident_id: UUID,
+    sources: list[str] | None = Query(default=None),
+    current_user: User = Depends(require_roles("admin", "commander", "analyst")),
+    db: Session = Depends(get_db),
+) -> dict:
+    inc = _ensure_org_incident(db, current_user.organization_id, incident_id)
+    return ingest_incident_sources(db, inc, source_names=sources)
+
+
+@router.get("/incidents/{incident_id}/alerts", response_model=list[AlertResponse])
+def list_incident_alerts(
+    incident_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[AlertResponse]:
+    _ensure_org_incident(db, current_user.organization_id, incident_id)
+    rows = db.scalars(
+        select(Alert).where(Alert.incident_id == incident_id).order_by(Alert.triggered_at.desc())
+    ).all()
+    return [AlertResponse.model_validate(a) for a in rows]
+
+
+@router.patch("/alerts/{alert_id}/acknowledge", response_model=AlertResponse)
+def acknowledge_alert(
+    alert_id: UUID,
+    current_user: User = Depends(require_roles("admin", "commander", "analyst")),
+    db: Session = Depends(get_db),
+) -> AlertResponse:
+    alert = db.scalar(
+        select(Alert).where(Alert.id == alert_id, Alert.organization_id == current_user.organization_id)
+    )
+    if not alert:
+        raise AppError(code="ALERT_NOT_FOUND", message="Alert not found", status_code=status.HTTP_404_NOT_FOUND)
+    alert.is_acknowledged = True
+    db.commit()
+    db.refresh(alert)
+    return AlertResponse.model_validate(alert)
 
 
 def _ensure_org_incident(db: Session, org_id: UUID, incident_id: UUID) -> Incident:

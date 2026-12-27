@@ -27,6 +27,16 @@ export const geospatialApi = {
     apiClient.get(`/geospatial/incidents/${incidentId}/roads/accessibility`).then((r) => r.data),
   listObservations: (incidentId) =>
     apiClient.get(`/geospatial/incidents/${incidentId}/observations`).then((r) => r.data),
+  ingestIncident: (incidentId, sources = null) =>
+    apiClient
+      .post(`/geospatial/incidents/${incidentId}/ingest`, null, {
+        params: sources ? { sources } : {},
+      })
+      .then((r) => r.data),
+  listAlerts: (incidentId) =>
+    apiClient.get(`/geospatial/incidents/${incidentId}/alerts`).then((r) => r.data),
+  acknowledgeAlert: (alertId) =>
+    apiClient.patch(`/geospatial/alerts/${alertId}/acknowledge`).then((r) => r.data),
 };
 
 export const warehousesApi = {

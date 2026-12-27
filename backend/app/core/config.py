@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gpt-4o-mini"
     LLM_API_KEY: str = ""
 
+    # External Data Source Connectors (optional credentials/endpoints)
+    NASA_EARTHDATA_TOKEN: str = ""
+    COPERNICUS_TOKEN: str = ""
+    IMD_ENDPOINT_URL: str = ""
+    CWC_ENDPOINT_URL: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

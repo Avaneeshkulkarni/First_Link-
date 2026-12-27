@@ -14,4 +14,10 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
+    beat_schedule={
+        "ingest-active-incidents-every-15m": {
+            "task": "disastermind.ingest_active_incidents",
+            "schedule": 900.0,
+        },
+    },
 )

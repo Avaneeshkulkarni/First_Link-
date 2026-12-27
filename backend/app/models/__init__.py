@@ -4,7 +4,7 @@ from app.models.auth import Organization, Role, User
 from app.models.geography import Area, RoadSegment, Shelter
 from app.models.governance import AuditLog, Scenario
 from app.models.incident import FieldReport, Incident, IncidentArea
-from app.models.intelligence import DataSource, DemandForecast, HazardObservation, ImpactAssessment
+from app.models.intelligence import Alert, DataSource, DemandForecast, HazardObservation, ImpactAssessment
 from app.models.logistics import Commodity, Inventory, InventoryTransaction, Vehicle, Warehouse
 from app.models.operations import Allocation, Approval, Delivery, ResponsePlan
 
@@ -22,6 +22,7 @@ __all__ = [
     "HazardObservation",
     "ImpactAssessment",
     "DemandForecast",
+    "Alert",
     "Incident",
     "IncidentArea",
     "FieldReport",

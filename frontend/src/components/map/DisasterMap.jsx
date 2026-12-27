@@ -102,6 +102,20 @@ export default function DisasterMap({ layers, visibleLayers }) {
         },
       }).addTo(group);
     }
+
+    // Dynamically fit map bounds to active incident features
+    const bounds = L.latLngBounds([]);
+    group.eachLayer((lyr) => {
+      if (typeof lyr.getBounds === "function") {
+        const b = lyr.getBounds();
+        if (b.isValid()) bounds.extend(b);
+      } else if (typeof lyr.getLatLng === "function") {
+        bounds.extend(lyr.getLatLng());
+      }
+    });
+    if (bounds.isValid() && mapRef.current) {
+      mapRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 12 });
+    }
   }, [layers, visibleLayers]);
 
   return <div ref={containerRef} className="w-full h-[520px] rounded-lg border border-slate-200 dark:border-slate-800 z-0" />;

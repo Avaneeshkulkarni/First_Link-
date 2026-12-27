@@ -10,9 +10,11 @@ export default function IncidentsPage() {
   const [form, setForm] = useState({
     disaster_type: "flood",
     title: "",
-    region_name: "Kolhapur, Maharashtra",
+    region_name: "",
     severity: "high",
     description: "",
+    center_lat: 19.076,
+    center_lon: 72.8777,
   });
 
   const load = () => {
@@ -32,7 +34,11 @@ export default function IncidentsPage() {
     e.preventDefault();
     setError(null);
     try {
-      await incidentsApi.create(form);
+      await incidentsApi.create({
+        ...form,
+        center_lat: form.center_lat ? Number(form.center_lat) : null,
+        center_lon: form.center_lon ? Number(form.center_lon) : null,
+      });
       setForm({ ...form, title: "", description: "" });
       setShowForm(false);
       load();
@@ -118,6 +124,28 @@ export default function IncidentsPage() {
               <option value="critical">Critical</option>
             </select>
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Center Latitude</label>
+              <input
+                type="number"
+                step="any"
+                value={form.center_lat}
+                onChange={(e) => setForm({ ...form, center_lat: e.target.value })}
+                className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Center Longitude</label>
+              <input
+                type="number"
+                step="any"
+                value={form.center_lon}
+                onChange={(e) => setForm({ ...form, center_lon: e.target.value })}
+                className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+          </div>
           <div className="md:col-span-2">
             <label className="block text-xs font-medium mb-1">Description</label>
             <textarea
@@ -166,7 +194,14 @@ export default function IncidentsPage() {
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {incidents.map((inc) => (
                 <tr key={inc.id}>
-                  <td className="px-4 py-3 font-medium">{inc.title}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {inc.title}
+                    {inc.is_demo && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
+                        Simulated Demo
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 uppercase text-xs">{inc.disaster_type}</td>
                   <td className="px-4 py-3 text-slate-500">{inc.region_name}</td>
                   <td className="px-4 py-3 uppercase text-xs font-semibold">{inc.severity}</td>

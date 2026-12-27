@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api.v1.router import api_router
+from app.api.v1.ws import router as ws_router
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.exceptions import register_exception_handlers
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(ws_router, prefix=settings.API_V1_PREFIX)
 
     @app.get("/health", response_model=HealthResponse, tags=["System"])
     def health_check() -> HealthResponse:

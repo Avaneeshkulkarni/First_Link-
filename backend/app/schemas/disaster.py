@@ -58,6 +58,10 @@ class IncidentCreateRequest(BaseModel):
     region_name: str = Field(min_length=2, max_length=150)
     severity: SeverityLevel = "high"
     description: str = ""
+    center_lat: float | None = Field(default=None, ge=-90, le=90)
+    center_lon: float | None = Field(default=None, ge=-180, le=180)
+    bbox_json: list[float] | None = None
+    is_demo: bool = False
     metadata_json: dict = Field(default_factory=dict)
 
 
@@ -79,6 +83,10 @@ class IncidentResponse(BaseModel):
     severity: str
     status: str
     description: str
+    center_lat: float | None
+    center_lon: float | None
+    bbox_json: list[float] | None
+    is_demo: bool
     started_at: datetime
     closed_at: datetime | None
     metadata_json: dict

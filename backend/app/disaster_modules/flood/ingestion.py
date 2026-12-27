@@ -92,6 +92,10 @@ def seed_maharashtra_flood_context(db: Session, actor: User) -> SeedMaharashtraR
             severity="critical",
             status="active",
             description="Synthetic demonstration scenario for Panchganga & Krishna river basin flooding.",
+            center_lat=16.74,
+            center_lon=74.45,
+            bbox_json=[74.18, 16.65, 74.72, 16.88],
+            is_demo=True,
             metadata_json={"data_origin": "synthetic_demo", "basin": "Krishna-Panchganga"},
         )
         db.add(inc)

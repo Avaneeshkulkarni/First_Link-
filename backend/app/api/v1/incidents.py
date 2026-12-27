@@ -58,6 +58,14 @@ def create_incident(
     current_user: User = Depends(require_roles("admin", "commander", "analyst")),
     db: Session = Depends(get_db),
 ) -> IncidentResponse:
+    bbox = payload.bbox_json
+    if not bbox and payload.center_lat is not None and payload.center_lon is not None:
+        bbox = [
+            round(payload.center_lon - 0.15, 4),
+            round(payload.center_lat - 0.15, 4),
+            round(payload.center_lon + 0.15, 4),
+            round(payload.center_lat + 0.15, 4),
+        ]
     inc = Incident(
         organization_id=current_user.organization_id,
         disaster_type=payload.disaster_type,
@@ -65,6 +73,10 @@ def create_incident(
         region_name=payload.region_name,
         severity=payload.severity,
         description=payload.description,
+        center_lat=payload.center_lat,
+        center_lon=payload.center_lon,
+        bbox_json=bbox,
+        is_demo=payload.is_demo,
         metadata_json=payload.metadata_json,
     )
     db.add(inc)
