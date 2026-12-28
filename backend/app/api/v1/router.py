@@ -12,6 +12,7 @@ from app.api.v1 import (
     incidents,
     inventory,
     logistics,
+    monitoring,
     optimization,
     reports,
     scenarios,
@@ -38,3 +39,4 @@ api_router.include_router(agents.router)
 api_router.include_router(scenarios.router)
 api_router.include_router(analytics.router)
 api_router.include_router(reports.router)
+api_router.include_router(monitoring.router)

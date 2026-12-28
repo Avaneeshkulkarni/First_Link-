@@ -12,6 +12,10 @@ class WarehouseCreateRequest(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
     address: str = ""
+    contact_name: str = ""
+    contact_phone: str = ""
+    is_verified: bool = True
+    is_sample: bool = False
 
 
 class WarehouseUpdateRequest(BaseModel):
@@ -19,6 +23,11 @@ class WarehouseUpdateRequest(BaseModel):
     capacity_tons: float | None = Field(default=None, gt=0)
     status: Literal["operational", "limited", "closed"] | None = None
     address: str | None = None
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    contact_name: str | None = None
+    contact_phone: str | None = None
+    is_verified: bool | None = None
 
 
 class WarehouseResponse(BaseModel):
@@ -33,6 +42,10 @@ class WarehouseResponse(BaseModel):
     lat: float
     lon: float
     address: str
+    contact_name: str
+    contact_phone: str
+    is_verified: bool
+    is_sample: bool
     created_at: datetime
 
 

@@ -15,6 +15,10 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     beat_schedule={
+        "monitor-regions-every-15m": {
+            "task": "disastermind.monitor_all_regions",
+            "schedule": 900.0,
+        },
         "ingest-active-incidents-every-15m": {
             "task": "disastermind.ingest_active_incidents",
             "schedule": 900.0,

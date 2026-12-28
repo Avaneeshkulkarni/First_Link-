@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { FlaskConical } from "lucide-react";
-import { incidentsApi, scenariosApi } from "../api/operations";
+import { FlaskConical, RotateCcw } from "lucide-react";
+import { incidentsApi, monitoringApi, scenariosApi } from "../api/operations";
 
 export default function ScenarioSimulatorPage() {
   const [incidents, setIncidents] = useState([]);
   const [incidentId, setIncidentId] = useState("");
   const [scenarios, setScenarios] = useState([]);
+  const [lifecycleType, setLifecycleType] = useState("increasing_rainfall");
+  const [lifecycleResult, setLifecycleResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [form, setForm] = useState({
@@ -65,6 +67,36 @@ export default function ScenarioSimulatorPage() {
     }
   };
 
+  const handleLifecycleSim = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await monitoringApi.simulateLifecycle({ scenario_type: lifecycleType });
+      setLifecycleResult(res);
+      const incRes = await incidentsApi.list({ page: 1, page_size: 50 });
+      setIncidents(incRes.items || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetSim = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await monitoringApi.resetSimulation();
+      setLifecycleResult(res);
+      const incRes = await incidentsApi.list({ page: 1, page_size: 50 });
+      setIncidents(incRes.items || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -93,6 +125,56 @@ export default function ScenarioSimulatorPage() {
           {error}
         </div>
       )}
+
+      <div className="p-4 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/20 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold uppercase text-amber-700 dark:text-amber-400">
+              Isolated Disaster Lifecycle Simulator (SIMULATED DATA)
+            </div>
+            <div className="text-xs text-slate-600 dark:text-slate-300">
+              Inject controlled environmental observations (NORMAL → WARNING → ACTIVE_INCIDENT → RECOVERY) without affecting real data.
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={lifecycleType}
+              onChange={(e) => setLifecycleType(e.target.value)}
+              className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            >
+              <option value="normal">Normal Conditions</option>
+              <option value="increasing_rainfall">Increasing Rainfall (WARNING)</option>
+              <option value="rising_river">Rising River Levels (WARNING)</option>
+              <option value="flood">Flood Scenario (ACTIVE_INCIDENT)</option>
+              <option value="cyclone">Cyclone Scenario (ACTIVE_INCIDENT)</option>
+              <option value="landslide">Landslide Scenario (ACTIVE_INCIDENT)</option>
+              <option value="multi_location">Multi-Location Flood</option>
+              <option value="recovery">Post-Disaster Recovery (RECOVERY)</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleLifecycleSim}
+              disabled={loading}
+              className="px-3.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium disabled:opacity-50"
+            >
+              Trigger Simulation
+            </button>
+            <button
+              type="button"
+              onClick={handleResetSim}
+              disabled={loading}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-sm"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset Sim
+            </button>
+          </div>
+        </div>
+        {lifecycleResult && (
+          <pre className="text-[11px] p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            {JSON.stringify(lifecycleResult, null, 2)}
+          </pre>
+        )}
+      </div>
 
       <form
         onSubmit={handleSimulate}

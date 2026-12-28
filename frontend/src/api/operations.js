@@ -42,6 +42,7 @@ export const geospatialApi = {
 export const warehousesApi = {
   list: (params) => apiClient.get("/warehouses", { params }).then((r) => r.data),
   create: (payload) => apiClient.post("/warehouses", payload).then((r) => r.data),
+  update: (id, payload) => apiClient.patch(`/warehouses/${id}`, payload).then((r) => r.data),
 };
 
 export const inventoryApi = {
@@ -103,4 +104,16 @@ export const analyticsApi = {
   summary: (incidentId) => apiClient.get(`/analytics/incidents/${incidentId}/summary`).then((r) => r.data),
   sitrep: (incidentId) => apiClient.get(`/reports/incidents/${incidentId}/sitrep`).then((r) => r.data),
   auditLogs: () => apiClient.get("/reports/audit-logs").then((r) => r.data),
+};
+
+export const monitoringApi = {
+  overview: (includeSimulated = true) =>
+    apiClient.get("/monitoring/overview", { params: { include_simulated: includeSimulated } }).then((r) => r.data),
+  seedDefaults: () => apiClient.post("/monitoring/regions/seed-defaults").then((r) => r.data),
+  syncAll: () => apiClient.post("/monitoring/sync").then((r) => r.data),
+  createRegion: (payload) => apiClient.post("/monitoring/regions", payload).then((r) => r.data),
+  transitionState: (regionId, payload) =>
+    apiClient.post(`/monitoring/regions/${regionId}/transition`, payload).then((r) => r.data),
+  simulateLifecycle: (payload) => apiClient.post("/monitoring/simulate", payload).then((r) => r.data),
+  resetSimulation: () => apiClient.post("/monitoring/simulate/reset").then((r) => r.data),
 };

@@ -1,11 +1,24 @@
 from uuid import UUID
 from sqlalchemy import select
 from app.core.database import SessionLocal
+from app.ingestion.monitoring_providers import ingest_region_environment
 from app.ingestion.pipeline import ingest_incident_sources
 from app.models.auth import User
 from app.models.incident import Incident
+from app.models.intelligence import MonitoredRegion
 from app.services.optimization_service import run_and_save_optimization
+from app.services.risk_engine import evaluate_region_risks
 from app.workers.celery_app import celery_app
+
+
+@celery_app.task(name="disastermind.monitor_all_regions")
+def monitor_all_regions_task() -> dict:
+    with SessionLocal() as db:
+        regions = db.scalars(select(MonitoredRegion).where(MonitoredRegion.is_simulated.is_(False))).all()
+        for reg in regions:
+            ingest_region_environment(db, reg)
+            evaluate_region_risks(db, reg, is_simulated=False)
+        return {"regions_monitored": len(regions)}
 
 
 @celery_app.task(name="disastermind.optimize_incident")

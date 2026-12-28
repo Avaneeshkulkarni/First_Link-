@@ -32,6 +32,10 @@ class Warehouse(Base, TimestampMixin):
     lat: Mapped[float] = mapped_column(Float, nullable=False)
     lon: Mapped[float] = mapped_column(Float, nullable=False)
     address: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    contact_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    contact_phone: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_sample: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     inventory_items: Mapped[list["Inventory"]] = relationship(
         "Inventory", back_populates="warehouse", cascade="all, delete-orphan"

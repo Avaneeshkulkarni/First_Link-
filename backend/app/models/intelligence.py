@@ -118,8 +118,11 @@ class Alert(Base, TimestampMixin):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    incident_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    region_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("monitored_regions.id", ondelete="CASCADE"), nullable=True, index=True
     )
     severity: Mapped[str] = mapped_column(String(32), nullable=False, default="warning")
     alert_type: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -127,6 +130,84 @@ class Alert(Base, TimestampMixin):
     metric_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     threshold_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dedupe_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )
+
+
+class MonitoredRegion(Base, TimestampMixin):
+    __tablename__ = "monitored_regions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    region_code: Mapped[str] = mapped_column(String(64), nullable=False, default="IN")
+    center_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    center_lon: Mapped[float] = mapped_column(Float, nullable=False)
+    elevation_m: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
+    is_coastal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    slope_susceptibility: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
+    population: Mapped[int] = mapped_column(Integer, nullable=False, default=250000)
+    disaster_state: Mapped[str] = mapped_column(String(32), nullable=False, default="NORMAL", index=True)
+    active_incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True
+    )
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_monitored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EnvironmentalObservation(Base, TimestampMixin):
+    __tablename__ = "environmental_observations"
+    __table_args__ = (UniqueConstraint("region_id", "dedupe_key", name="uq_env_region_dedupe"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    region_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("monitored_regions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("data_sources.id", ondelete="SET NULL"), nullable=True
+    )
+    source_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    data_origin: Mapped[str] = mapped_column(String(32), nullable=False, default="live")
+    metric_name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    metric_value: Mapped[float] = mapped_column(Float, nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.85)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    raw_payload: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class RiskAssessment(Base, TimestampMixin):
+    __tablename__ = "risk_assessments"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    region_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("monitored_regions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hazard_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    risk_level: Mapped[str] = mapped_column(String(32), nullable=False, default="low")
+    risk_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    trend: Mapped[str] = mapped_column(String(32), nullable=False, default="stable")
+    is_developing_threat: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    classification: Mapped[str] = mapped_column(String(32), nullable=False, default="model_predicted_risk")
+    contributing_factors: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    limitations: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    recommended_actions: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    assessed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
     )
