@@ -10,6 +10,11 @@ export const incidentsApi = {
   createFieldReport: (payload) => apiClient.post("/incidents/field-reports", payload).then((r) => r.data),
   verifyFieldReport: (id, status) =>
     apiClient.patch(`/incidents/field-reports/${id}/verify`, { verification_status: status }).then((r) => r.data),
+  getWorkspace: (id) => apiClient.get(`/incidents/${id}/workspace`).then((r) => r.data),
+  orchestrate: (id, params = {}) =>
+    apiClient.post(`/incidents/${id}/orchestrate`, null, { params }).then((r) => r.data),
+  decideWorkflow: (id, decision, comments = "") =>
+    apiClient.post(`/incidents/${id}/workflow/decide`, null, { params: { decision, comments } }).then((r) => r.data),
 };
 
 export const disasterModulesApi = {
@@ -21,6 +26,8 @@ export const geospatialApi = {
   createArea: (payload) => apiClient.post("/geospatial/areas", payload).then((r) => r.data),
   listDataSources: () => apiClient.get("/geospatial/data-sources").then((r) => r.data),
   seedMaharashtra: () => apiClient.post("/geospatial/seed-maharashtra").then((r) => r.data),
+  listExamples: () => apiClient.get("/geospatial/examples").then((r) => r.data),
+  seedExample: (exampleKey) => apiClient.post(`/geospatial/seed-example/${exampleKey}`).then((r) => r.data),
   getIncidentLayers: (incidentId) =>
     apiClient.get(`/geospatial/incidents/${incidentId}/layers`).then((r) => r.data),
   getRoadAccessibility: (incidentId) =>

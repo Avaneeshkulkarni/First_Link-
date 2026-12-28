@@ -7,6 +7,8 @@ from app.models.auth import User
 from app.models.geography import Area
 from app.models.incident import Incident, IncidentArea
 from app.models.intelligence import Alert, EnvironmentalObservation, MonitoredRegion, RiskAssessment
+from app.models.operations import IncidentWorkflow
+from app.services.incident_orchestrator import orchestrate_incident_workflow
 from app.services.risk_engine import evaluate_region_risks
 
 SCENARIO_PRESETS: dict[str, dict] = {
@@ -250,12 +252,19 @@ def run_simulation_scenario(
 
         db.commit()
         risks = evaluate_region_risks(db, reg, is_simulated=True)
+        wf_status = None
+        if reg.active_incident_id and preset.get("create_incident"):
+            inc_obj = db.scalar(select(Incident).where(Incident.id == reg.active_incident_id))
+            if inc_obj:
+                wf = orchestrate_incident_workflow(db, inc_obj, actor=actor, region=reg)
+                wf_status = wf.status
         regions_out.append(
             {
                 "region_id": str(reg.id),
                 "name": reg.name,
                 "disaster_state": reg.disaster_state,
                 "active_incident_id": str(reg.active_incident_id) if reg.active_incident_id else None,
+                "workflow_status": wf_status,
                 "highest_risk": max((r.risk_score for r in risks), default=0.0),
             }
         )
@@ -264,16 +273,47 @@ def run_simulation_scenario(
 
 
 def reset_simulation_data(db: Session, actor: User) -> dict:
-    """Remove all simulated regions, observations, risks, alerts, and simulated incidents without touching real data."""
+    """Remove only simulator-created records (including their areas) while keeping the Maharashtra demo intact."""
     org_id = actor.organization_id
+    db.execute(delete(IncidentWorkflow).where(IncidentWorkflow.organization_id == org_id, IncidentWorkflow.is_simulated.is_(True)))
     db.execute(delete(Alert).where(Alert.organization_id == org_id, Alert.is_simulated.is_(True)))
     db.execute(delete(RiskAssessment).where(RiskAssessment.organization_id == org_id, RiskAssessment.is_simulated.is_(True)))
-    sim_region_ids = db.scalars(
-        select(MonitoredRegion.id).where(MonitoredRegion.organization_id == org_id, MonitoredRegion.is_simulated.is_(True))
+
+    sim_regions = db.scalars(
+        select(MonitoredRegion).where(MonitoredRegion.organization_id == org_id, MonitoredRegion.is_simulated.is_(True))
     ).all()
+    sim_region_ids = [r.id for r in sim_regions]
+    sim_inc_ids = {r.active_incident_id for r in sim_regions if r.active_incident_id}
+
+    # Also include any org incidents explicitly tagged is_simulated=True in metadata_json
+    org_incidents = db.scalars(select(Incident).where(Incident.organization_id == org_id)).all()
+    for inc in org_incidents:
+        if (inc.metadata_json or {}).get("is_simulated") is True:
+            sim_inc_ids.add(inc.id)
+
+    sim_area_ids = set()
+    if sim_inc_ids:
+        sim_area_ids = set(
+            db.scalars(select(IncidentArea.area_id).where(IncidentArea.incident_id.in_(sim_inc_ids))).all()
+        )
+        # Protect any area also used by a non-simulator incident (e.g. Maharashtra demo)
+        protected_area_ids = set(
+            db.scalars(select(IncidentArea.area_id).where(IncidentArea.incident_id.notin_(sim_inc_ids))).all()
+        )
+        sim_area_ids -= protected_area_ids
+
     if sim_region_ids:
         db.execute(delete(EnvironmentalObservation).where(EnvironmentalObservation.region_id.in_(sim_region_ids)))
         db.execute(delete(MonitoredRegion).where(MonitoredRegion.id.in_(sim_region_ids)))
-    db.execute(delete(Incident).where(Incident.organization_id == org_id, Incident.is_demo.is_(True)))
+    if sim_inc_ids:
+        db.execute(delete(Incident).where(Incident.id.in_(sim_inc_ids)))
+    if sim_area_ids:
+        db.execute(delete(Area).where(Area.id.in_(sim_area_ids)))
+
     db.commit()
-    return {"reset": True, "simulated_regions_removed": len(sim_region_ids)}
+    return {
+        "reset": True,
+        "simulated_regions_removed": len(sim_region_ids),
+        "simulated_incidents_removed": len(sim_inc_ids),
+        "simulated_areas_removed": len(sim_area_ids),
+    }

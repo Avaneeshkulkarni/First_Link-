@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { incidentsApi } from "../api/operations";
 
@@ -195,7 +196,9 @@ export default function IncidentsPage() {
               {incidents.map((inc) => (
                 <tr key={inc.id}>
                   <td className="px-4 py-3 font-medium">
-                    {inc.title}
+                    <Link to={`/incidents/${inc.id}`} className="text-blue-600 dark:text-blue-400 hover:underline">
+                      {inc.title}
+                    </Link>
                     {inc.is_demo && (
                       <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
                         Simulated Demo

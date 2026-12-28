@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-export default function DisasterMap({ layers, visibleLayers }) {
+export default function DisasterMap({ layers, visibleLayers, onFeatureSelect }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
@@ -35,6 +35,7 @@ export default function DisasterMap({ layers, visibleLayers }) {
           layer.bindPopup(
             `<strong>${p.name}</strong><br/>Pop: ${p.population?.toLocaleString()}<br/>Vulnerable: ${p.vulnerable_population?.toLocaleString()}`
           );
+          layer.on("click", () => onFeatureSelect?.({ type: "area", properties: p }));
         },
       }).addTo(group);
     }
@@ -75,6 +76,7 @@ export default function DisasterMap({ layers, visibleLayers }) {
           layer.bindPopup(
             `<strong>${p.name}</strong><br/>Status: ${p.is_accessible ? "Passable" : "Blocked"}<br/>${p.reason}`
           );
+          layer.on("click", () => onFeatureSelect?.({ type: "road", properties: p }));
         },
       }).addTo(group);
     }
@@ -86,6 +88,7 @@ export default function DisasterMap({ layers, visibleLayers }) {
         onEachFeature: (feat, layer) => {
           const p = feat.properties;
           layer.bindPopup(`<strong>Warehouse: ${p.name}</strong><br/>Code: ${p.code}<br/>Cap: ${p.capacity_tons}t`);
+          layer.on("click", () => onFeatureSelect?.({ type: "warehouse", properties: p }));
         },
       }).addTo(group);
     }

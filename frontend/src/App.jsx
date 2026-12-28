@@ -8,6 +8,7 @@ import CommandCenterPage from "./pages/CommandCenterPage";
 import DemandForecastingPage from "./pages/DemandForecastingPage";
 import FieldReportsPage from "./pages/FieldReportsPage";
 import ImpactAssessmentPage from "./pages/ImpactAssessmentPage";
+import IncidentWorkspacePage from "./pages/IncidentWorkspacePage";
 import IncidentsPage from "./pages/IncidentsPage";
 import InventoryPage from "./pages/InventoryPage";
 import LiveMapPage from "./pages/LiveMapPage";
@@ -51,6 +52,7 @@ export default function App() {
         >
           <Route index element={<DashboardPage />} />
           <Route path="incidents" element={<IncidentsPage />} />
+          <Route path="incidents/:incidentId" element={<IncidentWorkspacePage />} />
           <Route path="command-center" element={<CommandCenterPage />} />
           <Route path="map" element={<LiveMapPage />} />
           <Route path="impact" element={<ImpactAssessmentPage />} />

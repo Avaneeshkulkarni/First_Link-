@@ -10,7 +10,49 @@ const STATE_COLORS = {
   WARNING: "#f59e0b",
   ACTIVE_INCIDENT: "#ef4444",
   RECOVERY: "#3b82f6",
+  UNKNOWN: "#64748b",
 };
+
+const STALE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+
+function formatAge(isoString) {
+  if (!isoString) return "No data";
+  const ts = new Date(isoString).getTime();
+  if (Number.isNaN(ts)) return "No data";
+  const diffMs = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function getDataStatusBadge(isSimulated, timestamp) {
+  if (isSimulated) {
+    return {
+      label: "SIMULATED",
+      className: "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300",
+    };
+  }
+  if (!timestamp) {
+    return {
+      label: "STALE",
+      className: "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300",
+    };
+  }
+  const ts = new Date(timestamp).getTime();
+  if (Number.isNaN(ts) || Date.now() - ts > STALE_THRESHOLD_MS) {
+    return {
+      label: "STALE",
+      className: "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300",
+    };
+  }
+  return {
+    label: "LIVE",
+    className: "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300",
+  };
+}
 
 export default function DashboardPage() {
   const { user } = useAuthStore();
@@ -39,6 +81,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadData(includeSimulated);
+    const intervalId = setInterval(() => {
+      loadData(includeSimulated);
+    }, 60000);
+    return () => clearInterval(intervalId);
   }, [includeSimulated]);
 
   useEffect(() => {
@@ -157,8 +203,8 @@ export default function DashboardPage() {
           {
             label: "Last Sync",
             value: kpis.last_successful_sync
-              ? new Date(kpis.last_successful_sync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-              : "Never",
+              ? `${new Date(kpis.last_successful_sync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (${formatAge(kpis.last_successful_sync)})`
+              : "Never (Unknown)",
           },
         ].map((c) => (
           <div
@@ -178,7 +224,7 @@ export default function DashboardPage() {
             <h2 className="text-sm font-semibold inline-flex items-center gap-1.5">
               <Globe className="w-4 h-4" /> Monitored Regions &amp; Warehouses
             </h2>
-            <span className="text-[11px] text-slate-400">Green=Normal • Amber=Warning • Red=Incident • Purple=Depot</span>
+            <span className="text-[11px] text-slate-400">Green=Normal • Amber=Warning • Red=Incident • Grey=Unknown • Purple=Depot</span>
           </div>
           <div ref={mapContainerRef} className="w-full h-72 rounded border border-slate-200 dark:border-slate-800 z-0" />
         </div>
@@ -208,7 +254,9 @@ export default function DashboardPage() {
             ))}
             {(overview?.developing_threats || []).length === 0 && (
               <div className="text-slate-500 py-6 text-center">
-                No deteriorating threats detected. All monitored regions are within normal baselines.
+                {(overview?.regions || []).length === 0 || (overview?.regions || []).every((r) => r.disaster_state === "UNKNOWN")
+                  ? "Unknown — No fresh observations ingested yet. Click \"Sync Live Monitoring\" to fetch data."
+                  : "No deteriorating threats detected among monitored regions with fresh data."}
               </div>
             )}
           </div>
@@ -225,37 +273,41 @@ export default function DashboardPage() {
             <thead className="bg-slate-50 dark:bg-slate-800/60 uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-2.5">Region</th>
+                <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5">Hazard</th>
                 <th className="px-4 py-2.5">Risk</th>
                 <th className="px-4 py-2.5">Trend</th>
                 <th className="px-4 py-2.5">Classification</th>
+                <th className="px-4 py-2.5">Data Age</th>
                 <th className="px-4 py-2.5">Contributing Factors</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {(overview?.regional_risks || []).slice(0, 18).map((r, idx) => (
-                <tr key={idx}>
-                  <td className="px-4 py-2.5 font-medium">
-                    {r.region_name}
-                    {r.is_simulated && (
-                      <span className="ml-1.5 px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-[10px] text-amber-800 dark:text-amber-300">
-                        SIM
+              {(overview?.regional_risks || []).slice(0, 18).map((r, idx) => {
+                const badge = getDataStatusBadge(r.is_simulated, r.assessed_at);
+                return (
+                  <tr key={idx}>
+                    <td className="px-4 py-2.5 font-medium">{r.region_name}</td>
+                    <td className="px-4 py-2.5">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${badge.className}`}>
+                        {badge.label}
                       </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 uppercase">{r.hazard_type.replace("_", " ")}</td>
-                  <td className="px-4 py-2.5 font-semibold uppercase">
-                    {r.risk_level} ({r.risk_score})
-                  </td>
-                  <td className="px-4 py-2.5 uppercase">{r.trend}</td>
-                  <td className="px-4 py-2.5 uppercase text-slate-500">{r.classification}</td>
-                  <td className="px-4 py-2.5 text-slate-500">{r.contributing_factors?.join(", ")}</td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-4 py-2.5 uppercase">{r.hazard_type.replace("_", " ")}</td>
+                    <td className="px-4 py-2.5 font-semibold uppercase">
+                      {r.risk_level} ({r.risk_score})
+                    </td>
+                    <td className="px-4 py-2.5 uppercase">{r.trend}</td>
+                    <td className="px-4 py-2.5 uppercase text-slate-500">{r.classification}</td>
+                    <td className="px-4 py-2.5 text-slate-500">{formatAge(r.assessed_at)}</td>
+                    <td className="px-4 py-2.5 text-slate-500">{r.contributing_factors?.join(", ")}</td>
+                  </tr>
+                );
+              })}
               {(overview?.regional_risks || []).length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    Click &quot;Sync Live Monitoring&quot; to seed monitored Indian regions and ingest Open-Meteo &amp; GloFAS data.
+                  <td colSpan={8} className="px-4 py-6 text-center text-slate-500">
+                    Unknown — No fresh observations ingested yet. Click &quot;Sync Live Monitoring&quot; to seed monitored Indian regions and ingest Open-Meteo &amp; GloFAS data.
                   </td>
                 </tr>
               )}

@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -112,3 +112,35 @@ class Approval(Base, TimestampMixin):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     response_plan: Mapped["ResponsePlan"] = relationship("ResponsePlan", back_populates="approvals")
+
+
+class IncidentWorkflow(Base, TimestampMixin):
+    __tablename__ = "incident_workflows"
+    __table_args__ = (UniqueConstraint("incident_id", "workflow_version", name="uq_incident_workflow_version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=new_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    region_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("monitored_regions.id", ondelete="SET NULL"), nullable=True
+    )
+    workflow_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
+    current_stage: Mapped[str] = mapped_column(String(64), nullable=False, default="detection")
+    stages_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    response_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("response_plans.id", ondelete="SET NULL"), nullable=True
+    )
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

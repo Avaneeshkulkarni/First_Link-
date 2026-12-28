@@ -13,6 +13,7 @@ from app.ingestion.monitoring_providers import ingest_region_environment
 from app.models.auth import User
 from app.models.incident import Incident
 from app.models.intelligence import Alert, DataSource, EnvironmentalObservation, MonitoredRegion, RiskAssessment
+from app.services.incident_orchestrator import ensure_incident_for_region, orchestrate_incident_workflow
 from app.services.risk_engine import evaluate_region_risks
 from app.services.simulator_service import reset_simulation_data, run_simulation_scenario
 
@@ -171,21 +172,17 @@ def transition_region_state(
     if not reg:
         raise AppError(code="REGION_NOT_FOUND", message="Monitored region not found", status_code=404)
 
-    if payload.target_state == "ACTIVE_INCIDENT" and not reg.active_incident_id:
-        inc = Incident(
-            organization_id=current_user.organization_id,
-            disaster_type=payload.disaster_type,
-            title=payload.incident_title or f"{reg.name} {payload.disaster_type.title()} Response",
-            region_name=reg.name,
-            severity="high",
-            status="active",
-            center_lat=reg.center_lat,
-            center_lon=reg.center_lon,
-            is_demo=reg.is_simulated,
-        )
-        db.add(inc)
-        db.flush()
-        reg.active_incident_id = inc.id
+    if payload.target_state == "ACTIVE_INCIDENT":
+        inc = ensure_incident_for_region(db, reg, payload.disaster_type, severity="high")
+        reg.disaster_state = "ACTIVE_INCIDENT"
+        db.commit()
+        wf = orchestrate_incident_workflow(db, inc, actor=current_user, region=reg)
+        return {
+            "region_id": str(reg.id),
+            "disaster_state": reg.disaster_state,
+            "incident_id": str(inc.id),
+            "workflow_status": wf.status,
+        }
     elif payload.target_state == "RECOVERY" and reg.active_incident_id:
         inc = db.scalar(select(Incident).where(Incident.id == reg.active_incident_id))
         if inc:

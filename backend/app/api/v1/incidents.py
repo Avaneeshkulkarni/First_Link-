@@ -10,6 +10,10 @@ from app.core.exceptions import AppError
 from app.models.auth import User
 from app.models.geography import Area
 from app.models.incident import FieldReport, Incident, IncidentArea
+from app.models.intelligence import DemandForecast, HazardObservation, ImpactAssessment, MonitoredRegion, RiskAssessment
+from app.models.logistics import Inventory, Warehouse
+from app.models.agents import AgentRun
+from app.models.operations import Allocation, Approval, IncidentWorkflow, ResponsePlan
 from app.schemas.common import PaginatedResponse
 from app.schemas.disaster import (
     FieldReportCreateRequest,
@@ -22,6 +26,7 @@ from app.schemas.disaster import (
     IncidentUpdateRequest,
 )
 from app.services.auth_service import record_audit_log
+from app.services.incident_orchestrator import decide_workflow_approval, orchestrate_incident_workflow
 
 router = APIRouter(prefix="/incidents", tags=["Incidents & Field Reports"])
 
@@ -268,3 +273,231 @@ def _get_org_incident(db: Session, org_id: UUID, incident_id: UUID) -> Incident:
             status_code=status.HTTP_404_NOT_FOUND,
         )
     return inc
+
+
+@router.get("/{incident_id}/workspace")
+def get_incident_workspace(
+    incident_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    inc = _get_org_incident(db, current_user.organization_id, incident_id)
+    wf = db.scalar(
+        select(IncidentWorkflow).where(
+            IncidentWorkflow.incident_id == inc.id, IncidentWorkflow.workflow_version == "v1"
+        )
+    )
+    obs = db.scalars(
+        select(HazardObservation)
+        .where(HazardObservation.incident_id == inc.id)
+        .order_by(HazardObservation.observed_at.desc())
+        .limit(20)
+    ).all()
+    impacts = db.scalars(
+        select(ImpactAssessment)
+        .options(joinedload(ImpactAssessment.area))
+        .where(ImpactAssessment.incident_id == inc.id)
+    ).all()
+    forecasts = db.scalars(
+        select(DemandForecast)
+        .options(joinedload(DemandForecast.area), joinedload(DemandForecast.commodity))
+        .where(DemandForecast.incident_id == inc.id)
+    ).all()
+    inv_rows = db.scalars(
+        select(Inventory)
+        .join(Warehouse)
+        .options(joinedload(Inventory.warehouse), joinedload(Inventory.commodity))
+        .where(Warehouse.organization_id == current_user.organization_id)
+    ).all()
+    plan = (
+        db.scalar(
+            select(ResponsePlan)
+            .options(
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.warehouse),
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.area),
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.commodity),
+                joinedload(ResponsePlan.deliveries),
+            )
+            .where(ResponsePlan.id == wf.response_plan_id)
+        )
+        if wf and wf.response_plan_id
+        else db.scalar(
+            select(ResponsePlan)
+            .options(
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.warehouse),
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.area),
+                joinedload(ResponsePlan.allocations).joinedload(Allocation.commodity),
+                joinedload(ResponsePlan.deliveries),
+            )
+            .where(ResponsePlan.incident_id == inc.id)
+            .order_by(ResponsePlan.created_at.desc())
+        )
+    )
+    agent_run = (
+        db.scalar(
+            select(AgentRun).options(joinedload(AgentRun.events)).where(AgentRun.id == wf.agent_run_id)
+        )
+        if wf and wf.agent_run_id
+        else None
+    )
+    approval = (
+        db.scalar(
+            select(Approval)
+            .where(Approval.response_plan_id == plan.id)
+            .order_by(Approval.created_at.desc())
+        )
+        if plan
+        else None
+    )
+    reports = db.scalars(
+        select(FieldReport).where(FieldReport.incident_id == inc.id).order_by(FieldReport.reported_at.desc())
+    ).all()
+
+    return {
+        "incident": IncidentResponse.model_validate(inc).model_dump(),
+        "workflow": {
+            "id": str(wf.id),
+            "status": wf.status,
+            "current_stage": wf.current_stage,
+            "stages": wf.stages_json,
+            "is_simulated": wf.is_simulated,
+            "error_message": wf.error_message,
+            "started_at": wf.started_at.isoformat(),
+            "finished_at": wf.finished_at.isoformat() if wf.finished_at else None,
+        }
+        if wf
+        else None,
+        "observations": [
+            {
+                "id": str(o.id),
+                "metric_name": o.metric_name,
+                "metric_value": o.metric_value,
+                "unit": o.unit,
+                "data_origin": o.data_origin,
+                "observed_at": o.observed_at.isoformat(),
+            }
+            for o in obs
+        ],
+        "impact_assessments": [
+            {
+                "id": str(a.id),
+                "area_name": a.area.name if a.area else "Unknown",
+                "affected_population": a.affected_population,
+                "high_risk_population": a.high_risk_population,
+                "flooded_area_sqkm": a.flooded_area_sqkm,
+                "road_disruption_pct": a.road_disruption_pct,
+                "data_quality_flag": a.data_quality_flag,
+            }
+            for a in impacts
+        ],
+        "demand_forecasts": [
+            {
+                "id": str(f.id),
+                "area_name": f.area.name if f.area else "Unknown",
+                "commodity_name": f.commodity.name if f.commodity else "Unknown",
+                "quantity_required": f.quantity_required,
+                "unit": f.unit,
+                "forecast_type": f.forecast_type,
+                "priority_score": f.priority_score,
+            }
+            for f in forecasts
+        ],
+        "inventory_summary": [
+            {
+                "warehouse_name": i.warehouse.name if i.warehouse else "Unknown",
+                "is_verified": i.warehouse.is_verified if i.warehouse else True,
+                "commodity_name": i.commodity.name if i.commodity else "Unknown",
+                "quantity_available": i.quantity_available,
+                "quantity_reserved": i.quantity_reserved,
+            }
+            for i in inv_rows
+        ],
+        "response_plan": {
+            "id": str(plan.id),
+            "plan_name": plan.plan_name,
+            "status": plan.status,
+            "fulfillment_pct": plan.fulfillment_pct,
+            "unmet_critical_demand": plan.unmet_critical_demand,
+            "total_distance_km": plan.total_distance_km,
+            "is_feasible": plan.is_feasible,
+            "infeasibility_reason": plan.infeasibility_reason,
+            "allocations": [
+                {
+                    "warehouse_name": a.warehouse.name if a.warehouse else "Unknown",
+                    "area_name": a.area.name if a.area else "Unknown",
+                    "commodity_name": a.commodity.name if a.commodity else "Unknown",
+                    "quantity_allocated": a.quantity_allocated,
+                }
+                for a in plan.allocations
+            ],
+            "deliveries": [
+                {
+                    "distance_km": d.distance_km,
+                    "eta_minutes": d.eta_minutes,
+                    "route_json": d.route_json,
+                }
+                for d in plan.deliveries
+            ],
+        }
+        if plan
+        else None,
+        "agent_run": {
+            "id": str(agent_run.id),
+            "status": agent_run.status,
+            "final_brief": (agent_run.state_snapshot or {}).get("final_brief"),
+            "verification_issues": (agent_run.state_snapshot or {}).get("verification_issues", []),
+            "events": [
+                {"node_name": e.node_name, "tool_name": e.tool_name, "duration_ms": e.duration_ms}
+                for e in agent_run.events
+            ],
+        }
+        if agent_run
+        else None,
+        "approval": {
+            "decision": approval.decision,
+            "comments": approval.comments,
+            "decided_at": approval.decided_at.isoformat() if approval.decided_at else None,
+        }
+        if approval
+        else None,
+        "timeline": [
+            {"timestamp": inc.started_at.isoformat(), "event": f"Incident created: {inc.title}"}
+        ]
+        + [
+            {"timestamp": r.reported_at.isoformat(), "event": f"Field report: {r.title}"}
+            for r in reports[:10]
+        ],
+    }
+
+
+@router.post("/{incident_id}/orchestrate")
+def trigger_incident_orchestration(
+    incident_id: UUID,
+    demand_model: str = Query(default="baseline"),
+    retry_from_stage: str | None = Query(default=None),
+    current_user: User = Depends(require_roles("admin", "commander", "analyst")),
+    db: Session = Depends(get_db),
+) -> dict:
+    inc = _get_org_incident(db, current_user.organization_id, incident_id)
+    wf = orchestrate_incident_workflow(
+        db, inc, actor=current_user, demand_model=demand_model, retry_from_stage=retry_from_stage
+    )
+    return {
+        "workflow_id": str(wf.id),
+        "status": wf.status,
+        "current_stage": wf.current_stage,
+        "stages": wf.stages_json,
+    }
+
+
+@router.post("/{incident_id}/workflow/decide")
+def decide_incident_workflow(
+    incident_id: UUID,
+    decision: str = Query(..., pattern="^(approved|rejected)$"),
+    comments: str = Query(default=""),
+    current_user: User = Depends(require_roles("admin", "commander")),
+    db: Session = Depends(get_db),
+) -> dict:
+    _get_org_incident(db, current_user.organization_id, incident_id)
+    wf = decide_workflow_approval(db, current_user, incident_id, decision, comments)
+    return {"workflow_id": str(wf.id), "status": wf.status, "current_stage": wf.current_stage}

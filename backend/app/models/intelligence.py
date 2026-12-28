@@ -152,7 +152,7 @@ class MonitoredRegion(Base, TimestampMixin):
     is_coastal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     slope_susceptibility: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
     population: Mapped[int] = mapped_column(Integer, nullable=False, default=250000)
-    disaster_state: Mapped[str] = mapped_column(String(32), nullable=False, default="NORMAL", index=True)
+    disaster_state: Mapped[str] = mapped_column(String(32), nullable=False, default="UNKNOWN", index=True)
     active_incident_id: Mapped[uuid.UUID | None] = mapped_column(
         GUID(), ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True
     )

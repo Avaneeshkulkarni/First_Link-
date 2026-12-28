@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_roles
 from app.core.database import get_db
 from app.core.exceptions import AppError
+from app.disaster_modules.examples import list_real_data_examples, seed_real_data_example
 from app.disaster_modules.flood.ingestion import (
     ingest_live_open_meteo_rainfall,
     seed_maharashtra_flood_context,
@@ -72,6 +73,25 @@ def seed_maharashtra_demo(
     db: Session = Depends(get_db),
 ) -> SeedMaharashtraResponse:
     return seed_maharashtra_flood_context(db, current_user)
+
+
+@router.get("/examples")
+def get_real_data_examples(
+    _: User = Depends(get_current_user),
+) -> list[dict]:
+    return list_real_data_examples()
+
+
+@router.post("/seed-example/{example_key}")
+def seed_real_data_example_endpoint(
+    example_key: str,
+    current_user: User = Depends(require_roles("admin", "commander", "analyst")),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return seed_real_data_example(db, current_user, example_key)
+    except ValueError as exc:
+        raise AppError(status_code=status.HTTP_404_NOT_FOUND, code="EXAMPLE_NOT_FOUND", message=str(exc)) from exc
 
 
 @router.get("/incidents/{incident_id}/layers")

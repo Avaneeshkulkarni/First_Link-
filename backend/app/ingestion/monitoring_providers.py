@@ -1,6 +1,6 @@
 import hashlib
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -118,6 +118,7 @@ def ingest_region_environment(db: Session, region: MonitoredRegion) -> dict:
                 "daily": "temperature_2m_max,apparent_temperature_max,precipitation_sum",
                 "past_days": 3,
                 "forecast_days": 2,
+                "timezone": "UTC",
             },
         )
         data = resp.json()
@@ -125,30 +126,64 @@ def ingest_region_environment(db: Session, region: MonitoredRegion) -> dict:
         hourly = data.get("hourly", {})
         daily = data.get("daily", {})
 
-        precip_series = [float(x or 0.0) for x in hourly.get("precipitation", [])]
-        soil_series = [float(x or 0.2) for x in hourly.get("soil_moisture_0_to_7cm", [])]
-        daily_rain = [float(x or 0.0) for x in daily.get("precipitation_sum", [])]
-        daily_tmax = [float(x or 25.0) for x in daily.get("temperature_2m_max", [])]
-        daily_app_max = [float(x or 25.0) for x in daily.get("apparent_temperature_max", [])]
+        times_raw = hourly.get("time", [])
+        precip_raw = hourly.get("precipitation", [])
+        soil_raw = hourly.get("soil_moisture_0_to_7cm", [])
+        utc_offset = int(data.get("utc_offset_seconds", 0) or 0)
 
-        # past 72h (~first 72 hourly points) and next 24h forecast
-        past_72h_rain = sum(precip_series[:72]) if len(precip_series) >= 72 else sum(daily_rain[:3])
-        past_24h_rain = sum(precip_series[48:72]) if len(precip_series) >= 72 else (daily_rain[2] if len(daily_rain) >= 3 else 0.0)
-        forecast_24h_rain = sum(precip_series[72:96]) if len(precip_series) >= 96 else (daily_rain[-1] if daily_rain else 0.0)
-        soil_latest = soil_series[min(71, len(soil_series) - 1)] if soil_series else 0.2
+        def _parse_ts(t_str: str) -> datetime:
+            dt = datetime.fromisoformat(t_str)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC) - timedelta(seconds=utc_offset)
+            return dt.astimezone(UTC)
 
-        metrics = [
-            ("live", "precipitation_1h_mm", float(cur.get("precipitation", 0.0)), "mm/h", 0.92),
-            ("live", "precipitation_24h_mm", past_24h_rain, "mm", 0.9),
-            ("live", "precipitation_72h_mm", past_72h_rain, "mm", 0.9),
-            ("forecast", "forecast_precip_24h_mm", forecast_24h_rain, "mm", 0.8),
-            ("live", "wind_speed_kmh", float(cur.get("wind_speed_10m", 0.0)), "km/h", 0.92),
-            ("live", "wind_gusts_kmh", float(cur.get("wind_gusts_10m", 0.0)), "km/h", 0.9),
-            ("live", "surface_pressure_hpa", float(cur.get("surface_pressure", 1013.0)), "hPa", 0.92),
-            ("live", "temperature_max_c", max(daily_tmax[-2:]) if daily_tmax else float(cur.get("temperature_2m", 25.0)), "C", 0.9),
-            ("live", "apparent_temp_max_c", max(daily_app_max[-2:]) if daily_app_max else float(cur.get("apparent_temperature", 25.0)), "C", 0.88),
-            ("live", "soil_moisture_m3m3", soil_latest, "m3/m3", 0.85),
-        ]
+        def _window_sum(start: datetime, end: datetime) -> float | None:
+            vals = []
+            for t_str, val in zip(times_raw, precip_raw):
+                if val is None:
+                    continue
+                ts = _parse_ts(t_str)
+                if start < ts <= end:
+                    vals.append(float(val))
+            return sum(vals) if vals else None
+
+        past_24h_rain = _window_sum(now - timedelta(hours=24), now)
+        past_72h_rain = _window_sum(now - timedelta(hours=72), now)
+        forecast_24h_rain = _window_sum(now, now + timedelta(hours=24))
+
+        soil_latest = None
+        for t_str, val in zip(times_raw, soil_raw):
+            if val is not None and _parse_ts(t_str) <= now:
+                soil_latest = float(val)
+
+        daily_tmax = [float(x) for x in daily.get("temperature_2m_max", []) if x is not None]
+        daily_app_max = [float(x) for x in daily.get("apparent_temperature_max", []) if x is not None]
+
+        metrics: list[tuple[str, str, float, str, float]] = []
+        if cur.get("precipitation") is not None:
+            metrics.append(("live", "precipitation_1h_mm", float(cur["precipitation"]), "mm/h", 0.92))
+        if past_24h_rain is not None:
+            metrics.append(("live", "precipitation_24h_mm", past_24h_rain, "mm", 0.9))
+        if past_72h_rain is not None:
+            metrics.append(("live", "precipitation_72h_mm", past_72h_rain, "mm", 0.9))
+        if forecast_24h_rain is not None:
+            metrics.append(("forecast", "forecast_precip_24h_mm", forecast_24h_rain, "mm", 0.8))
+        if cur.get("wind_speed_10m") is not None:
+            metrics.append(("live", "wind_speed_kmh", float(cur["wind_speed_10m"]), "km/h", 0.92))
+        if cur.get("wind_gusts_10m") is not None:
+            metrics.append(("live", "wind_gusts_kmh", float(cur["wind_gusts_10m"]), "km/h", 0.9))
+        if cur.get("surface_pressure") is not None:
+            metrics.append(("live", "surface_pressure_hpa", float(cur["surface_pressure"]), "hPa", 0.92))
+        if daily_tmax:
+            metrics.append(("live", "temperature_max_c", max(daily_tmax[-2:]), "C", 0.9))
+        elif cur.get("temperature_2m") is not None:
+            metrics.append(("live", "temperature_max_c", float(cur["temperature_2m"]), "C", 0.9))
+        if daily_app_max:
+            metrics.append(("live", "apparent_temp_max_c", max(daily_app_max[-2:]), "C", 0.88))
+        elif cur.get("apparent_temperature") is not None:
+            metrics.append(("live", "apparent_temp_max_c", float(cur["apparent_temperature"]), "C", 0.88))
+        if soil_latest is not None:
+            metrics.append(("live", "soil_moisture_m3m3", soil_latest, "m3/m3", 0.85))
         for origin, mname, mval, unit, conf in metrics:
             if _insert_env_obs(db, region, om_src, origin, mname, mval, unit, now, conf, {"source": "open-meteo"}):
                 new_count += 1
@@ -186,13 +221,56 @@ def ingest_region_environment(db: Session, region: MonitoredRegion) -> dict:
             },
         )
         g_data = g_resp.json().get("daily", {})
-        discharges = [float(x) for x in g_data.get("river_discharge", []) if x is not None]
-        means = [float(x) for x in g_data.get("river_discharge_mean", []) if x is not None]
-        if discharges:
-            if _insert_env_obs(db, region, glofas_src, "forecast", "river_discharge_m3s", discharges[-1], "m3/s", now, 0.82, g_data):
+        g_times = g_data.get("time", [])
+        g_discharges = g_data.get("river_discharge", [])
+        g_means = g_data.get("river_discharge_mean", [])
+        today_str = now.strftime("%Y-%m-%d")
+
+        cur_q = None
+        forecast_q_vals = []
+        for t_s, val in zip(g_times, g_discharges):
+            if val is None:
+                continue
+            if t_s <= today_str:
+                cur_q = float(val)
+            else:
+                forecast_q_vals.append(float(val))
+
+        if cur_q is not None:
+            if _insert_env_obs(db, region, glofas_src, "live", "river_discharge_m3s", cur_q, "m3/s", now, 0.85, g_data):
                 new_count += 1
-        if means:
-            if _insert_env_obs(db, region, glofas_src, "historical", "river_discharge_mean_m3s", means[-1], "m3/s", now, 0.9, {}):
+        if forecast_q_vals:
+            if _insert_env_obs(db, region, glofas_src, "forecast", "river_discharge_forecast_m3s", max(forecast_q_vals), "m3/s", now, 0.78, g_data):
+                new_count += 1
+
+        # Same-season historical baseline (same ~30-day window 1 year ago)
+        seasonal_mean = None
+        try:
+            hist_start = (now - timedelta(days=380)).strftime("%Y-%m-%d")
+            hist_end = (now - timedelta(days=350)).strftime("%Y-%m-%d")
+            h_resp = _http_get(
+                "https://flood-api.open-meteo.com/v1/flood",
+                params={
+                    "latitude": region.center_lat,
+                    "longitude": region.center_lon,
+                    "daily": "river_discharge",
+                    "start_date": hist_start,
+                    "end_date": hist_end,
+                },
+            )
+            h_vals = [float(x) for x in h_resp.json().get("daily", {}).get("river_discharge", []) if x is not None]
+            if h_vals:
+                seasonal_mean = sum(h_vals) / len(h_vals)
+        except Exception:
+            seasonal_mean = None
+
+        if seasonal_mean is None:
+            valid_means = [float(x) for x in g_means if x is not None]
+            if valid_means:
+                seasonal_mean = valid_means[-1]
+
+        if seasonal_mean is not None:
+            if _insert_env_obs(db, region, glofas_src, "historical", "river_discharge_mean_m3s", seasonal_mean, "m3/s", now, 0.9, {}):
                 new_count += 1
 
         glofas_src.connector_status = "active"
@@ -220,14 +298,60 @@ def ingest_region_environment(db: Session, region: MonitoredRegion) -> dict:
         c_resp = _http_get("https://mapping.emergency.copernicus.eu/activations/feed/")
         root = ET.fromstring(c_resp.text)
         items = root.findall(".//item")
-        if _insert_env_obs(db, region, cop_src, "live", "copernicus_ems_activations", float(len(items)), "count", now, 0.9, {}):
+        keywords = [
+            kw.strip().lower()
+            for kw in (
+                getattr(region, "name", None),
+                getattr(region, "state", None),
+                getattr(region, "country", None),
+            )
+            if isinstance(kw, str) and kw.strip()
+        ]
+        regional_titles: list[str] = []
+        for item in items:
+            title_txt = (item.findtext("title") or "").strip()
+            desc_txt = (item.findtext("description") or "").strip()
+            cat_txt = " ".join((c.text or "").strip() for c in item.findall("category"))
+            haystack = f"{title_txt} {desc_txt} {cat_txt}".lower()
+            if keywords and any(kw in haystack for kw in keywords):
+                regional_titles.append(title_txt)
+
+        if _insert_env_obs(
+            db,
+            region,
+            cop_src,
+            "live",
+            "copernicus_ems_regional_activations",
+            float(len(regional_titles)),
+            "count",
+            now,
+            0.9,
+            {"scope": "regional", "keywords": keywords, "matched_titles": regional_titles},
+        ):
+            new_count += 1
+        if _insert_env_obs(
+            db,
+            region,
+            cop_src,
+            "live",
+            "copernicus_ems_global_activations",
+            float(len(items)),
+            "count",
+            now,
+            0.9,
+            {"scope": "global", "label": "Global Copernicus EMS activations"},
+        ):
             new_count += 1
         cop_src.connector_status = "active"
         cop_src.last_synced_at = now
         cop_src.freshness_status = "fresh"
         cop_src.last_error = None
         cop_src.consecutive_failures = 0
-        statuses["Copernicus GFM / EMS"] = {"status": "active", "activations": len(items)}
+        statuses["Copernicus GFM / EMS"] = {
+            "status": "active",
+            "regional_activations": len(regional_titles),
+            "global_activations": len(items),
+        }
     except Exception as exc:
         cop_src.connector_status = "unavailable"
         cop_src.freshness_status = "stale" if cop_src.last_synced_at else "unavailable"

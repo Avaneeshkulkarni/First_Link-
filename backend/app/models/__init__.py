@@ -15,7 +15,7 @@ from app.models.intelligence import (
     RiskAssessment,
 )
 from app.models.logistics import Commodity, Inventory, InventoryTransaction, Vehicle, Warehouse
-from app.models.operations import Allocation, Approval, Delivery, ResponsePlan
+from app.models.operations import Allocation, Approval, Delivery, IncidentWorkflow, ResponsePlan
 
 __all__ = [
     "Base",
@@ -47,6 +47,7 @@ __all__ = [
     "Allocation",
     "Delivery",
     "Approval",
+    "IncidentWorkflow",
     "AgentRun",
     "AgentEvent",
 ]
